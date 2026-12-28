@@ -1,0 +1,20 @@
+{
+    "id": "typer",
+    "name": "Typer",
+    "description": "Monkeytype-style typing test in a floating panel: random words (English/Spanish), time and words modes, live WPM and accuracy, per-day best.",
+    "version": "1.0.0",
+    "author": "lepinx",
+    "type": "composite",
+    "capabilities": ["daemon", "dankbar-widget", "ipc"],
+    "icon": "keyboard",
+    "components": {
+        "daemon": "./TyperDaemon.qml",
+        "widget": "./TyperBarWidget.qml"
+    },
+    "settings": "./TyperSettings.qml",
+    "requires_dms": ">=2.0.0",
+    "permissions": [
+        "settings_read",
+        "settings_write"
+    ]
+}
