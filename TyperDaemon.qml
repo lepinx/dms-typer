@@ -291,9 +291,12 @@ PluginComponent {
         const screen = CompositorService.getFocusedScreen() || Quickshell.screens[0] || null;
         if (!screen)
             return;
-        // DPopout centres the surface on the trigger point (DPopoutHost.qml:
-        // rawX = triggerX - width / 2), so the trigger is the screen centre.
-        popup.setTriggerPosition(screen.width / 2, screen.height / 2, 0, "center", screen);
+        // DPopout is bar-anchored: a Top context puts the surface below the
+        // trigger, which leaves the panel hanging low. The Left context takes
+        // the host's default branch (DPopoutHost alignedXFor/alignedYFor: x at
+        // triggerX, y at triggerY - height / 2), so with the trigger at the
+        // screen's vertical centre the panel lands centred in both axes.
+        popup.setTriggerPosition((screen.width - popup.popupWidth) / 2, screen.height / 2, 0, "center", screen, 2);
         prepareSession();
         popup.open();
     }
@@ -467,9 +470,12 @@ PluginComponent {
                         }
                     }
 
-                    // Session selectors (ready state only, as in the port).
+                    // Selectors and live stats keep their slot in the layout
+                    // (opacity, not visible) so the first keystroke does not
+                    // resize the popout.
                     Row {
-                        visible: root.sessionState === "ready"
+                        opacity: root.sessionState === "ready" ? 1 : 0
+                        enabled: opacity > 0
                         spacing: Theme.spacingS
 
                         DButtonGroup {
@@ -538,7 +544,8 @@ PluginComponent {
                     // Live stats while typing: time left (or word count), WPM,
                     // accuracy.
                     Row {
-                        visible: root.sessionState === "typing"
+                        opacity: root.sessionState === "typing" ? 1 : 0
+                        enabled: opacity > 0
                         spacing: Theme.spacingL
 
                         StyledText {
@@ -741,7 +748,7 @@ PluginComponent {
                     }
 
                     StyledText {
-                        visible: root.sessionState === "ready"
+                        opacity: root.sessionState === "ready" ? 1 : 0
                         width: parent.width
                         horizontalAlignment: Text.AlignHCenter
                         text: "Start typing to begin - space submits the word, Esc closes"
