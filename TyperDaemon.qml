@@ -8,6 +8,7 @@ import qs.Widgets
 import qs.Modules.Plugins
 import qs.Modals.Common
 import "TyperWords.js" as WordLists
+import "TyperEngine.js" as Engine
 
 // Daemon surface: owns the typing panel (a DModal), the `typer` IPC target
 // and the per-day stats. The bar widget reads today's best through the
@@ -29,8 +30,8 @@ PluginComponent {
     property string mode: "time"
     property int lengthIndex: 1
     readonly property var languageOptions: ["en", "es"]
-    readonly property var timeOptions: [15, 30, 60]
-    readonly property var wordOptions: [15, 25, 50]
+    readonly property var timeOptions: Engine.TIME_OPTIONS
+    readonly property var wordOptions: Engine.WORD_OPTIONS
     readonly property int length: mode === "words" ? wordOptions[lengthIndex] : timeOptions[lengthIndex]
 
     // ready | typing | done
@@ -45,8 +46,8 @@ PluginComponent {
     property real elapsedMs: 0
     property int lastWpm: 0
     property int lastAcc: 100
-    // Mirrors bestToday() but changes are notified, so result-screen text
-    // bindings re-evaluate.
+    // Mirrors Engine.bestToday() but changes are notified, so result-screen
+    // text bindings re-evaluate.
     property int displayedBest: 0
     property bool caretVisible: true
     property var stats: ({
@@ -58,12 +59,6 @@ PluginComponent {
     property int windowStart: 0
     property var windowWords: []
     readonly property int windowSize: 45
-    readonly property real wordFontSize: Theme.fontSizeXLarge
-    readonly property real lineHeight: wordFontSize * 1.6
-    // Flow.spacing separates wrapped lines too, so a rendered line is a text
-    // line plus one spacing gap.
-    readonly property real flowLineHeight: lineHeight + Theme.spacingM
-    property Item currentWordItem: null
 
     Component.onCompleted: loadStats()
     onPluginServiceChanged: loadStats()
@@ -88,54 +83,21 @@ PluginComponent {
             if (!stats.last)
                 stats.last = {};
         }
-        displayedBest = bestToday();
+        displayedBest = Engine.bestToday(stats, Engine.todayKey());
         todayBestVar.set(displayedBest);
-    }
-
-    function dateKey(d) {
-        const month = String(d.getMonth() + 1).padStart(2, "0");
-        const day = String(d.getDate()).padStart(2, "0");
-        return d.getFullYear() + "-" + month + "-" + day;
-    }
-
-    function todayKey() {
-        return dateKey(new Date());
-    }
-
-    function bestToday() {
-        const day = stats?.days?.[todayKey()];
-        if (!day || !day.best)
-            return 0;
-        let best = 0;
-        for (const lang in day.best) {
-            if (typeof day.best[lang] === "number" && day.best[lang] > best)
-                best = day.best[lang];
-        }
-        return best;
     }
 
     function saveResult(wpm) {
         if (!pluginService)
             return;
-        const key = todayKey();
-        if (!stats.days[key])
-            stats.days[key] = {
-                tests: 0,
-                best: {}
-            };
-        const day = stats.days[key];
-        day.tests = (day.tests || 0) + 1;
-        if (wpm > (day.best[language] || 0))
-            day.best[language] = wpm;
-        stats.last[language] = wpm;
-        // Keep the last 60 days: the state file would otherwise grow forever
-        // one day per entry.
-        const cutoff = dateKey(new Date(Date.now() - 60 * 86400000));
-        for (const dayKey of Object.keys(stats.days))
-            if (dayKey < cutoff)
-                delete stats.days[dayKey];
+        const outcome = Engine.recordResult(stats, {
+            now: new Date(),
+            language: language,
+            wpm: wpm
+        });
+        stats = outcome.stats;
         pluginService.savePluginState(pluginId, "stats", stats);
-        displayedBest = bestToday();
+        displayedBest = Engine.bestToday(stats, outcome.dayKey);
         todayBestVar.set(displayedBest);
     }
 
@@ -155,10 +117,7 @@ PluginComponent {
     }
 
     function buildQueue() {
-        const count = mode === "words" ? length : length * 4;
-        queue = [];
-        for (let i = 0; i < count; i++)
-            queue.push(randomWord());
+        queue = Engine.buildQueue(Engine.queueCount(mode, length), WordLists[language] || WordLists.en);
     }
 
     function extendQueue() {
@@ -178,7 +137,6 @@ PluginComponent {
         startMs = 0;
         elapsedMs = 0;
         caretVisible = true;
-        currentWordItem = null;
         buildQueue();
         syncWindowWords();
         clockTimer.stop();
@@ -193,16 +151,12 @@ PluginComponent {
         caretTimer.restart();
     }
 
-    function liveMinutes() {
-        return Math.max(elapsedMs, 1) / 60000;
-    }
-
     function liveWpm() {
-        return Math.round((correctChars / 5) / liveMinutes());
+        return Engine.wpm(correctChars, elapsedMs);
     }
 
     function liveAccuracy() {
-        return attemptedWords > 0 ? Math.round(correctWords / attemptedWords * 100) : 100;
+        return Engine.accuracy(correctWords, attemptedWords);
     }
 
     function finish() {
@@ -211,9 +165,8 @@ PluginComponent {
         clockTimer.stop();
         caretTimer.stop();
         elapsedMs = Date.now() - startMs;
-        const minutes = Math.max(elapsedMs, 1) / 60000;
-        lastWpm = Math.round((correctChars / 5) / minutes);
-        lastAcc = attemptedWords > 0 ? Math.round(correctWords / attemptedWords * 100) : 100;
+        lastWpm = Engine.wpm(correctChars, elapsedMs);
+        lastAcc = Engine.accuracy(correctWords, attemptedWords);
         saveResult(lastWpm);
         sessionState = "done";
     }
@@ -229,10 +182,11 @@ PluginComponent {
         if (typed.length === 0)
             return;
         const target = queue[wordIndex] || randomWord();
+        const outcome = Engine.submitOutcome(target, typed);
         attemptedWords++;
-        if (typed === target) {
+        if (outcome.correct) {
             correctWords++;
-            correctChars += target.length + 1;
+            correctChars += outcome.correctChars;
         }
         typed = "";
         wordIndex++;
@@ -245,43 +199,8 @@ PluginComponent {
         updateWindowScroll();
     }
 
-    // Per-char state of the word being typed: correct / wrong / untyped,
-    // plus extra typed chars past the target (wrong by definition).
-    function charStates(target) {
-        const chars = [];
-        const len = Math.max(target.length, typed.length);
-        for (let i = 0; i < len; i++) {
-            if (i < target.length) {
-                chars.push({
-                    ch: target[i],
-                    state: i < typed.length ? (typed[i] === target[i] ? "correct" : "wrong") : "untyped"
-                });
-            } else {
-                chars.push({
-                    ch: typed[i],
-                    state: "wrong"
-                });
-            }
-        }
-        return chars;
-    }
-
-    // Char model with a caret marker inserted at the typing position.
     function currentWordModel(target) {
-        const chars = charStates(target);
-        const model = [];
-        for (let i = 0; i < chars.length; i++) {
-            if (i === typed.length)
-                model.push({
-                    caret: true
-                });
-            model.push(chars[i]);
-        }
-        if (typed.length >= chars.length)
-            model.push({
-                caret: true
-            });
-        return model;
+        return Engine.currentWordModel(target, typed);
     }
 
     // ------------------------------------------------------------------
@@ -366,376 +285,14 @@ PluginComponent {
         onBackgroundClicked: root.closePanel()
         onOpened: root.refocusKeys()
         content: Component {
-            Item {
-                id: panelContent
-
-                function resetScroll() {
-                    scrollAnim.stop();
-                    wordFlow.y = 0;
-                }
-
-                // When the active word wraps onto a lower Flow line, move the
-                // window to that line: swap the model, then play the offset
-                // from one line down back to 0 so the shift reads as a smooth
-                // scroll.
-                function scrollToCurrent() {
-                    const line = root.currentWordItem ? Math.floor(root.currentWordItem.y / root.flowLineHeight) : 0;
-                    if (line <= 0)
-                        return;
-                    const children = wordFlow.children;
-                    let first = -1;
-                    for (let i = 0; i < children.length; i++) {
-                        const child = children[i];
-                        if (!child.queueIndexIsWord)
-                            continue;
-                        if (Math.floor(child.y / root.flowLineHeight) !== line)
-                            continue;
-                        if (first < 0 || child.queueIndex < first)
-                            first = child.queueIndex;
-                    }
-                    if (first < 0 || first === root.windowStart)
-                        return;
-                    root.windowStart = first;
-                    root.syncWindowWords();
-                    wordFlow.y = root.flowLineHeight;
-                    scrollAnim.restart();
-                }
-
-                width: modal.modalWidth
-                implicitHeight: panelColumn.implicitHeight + Theme.spacingL * 2
-                height: implicitHeight
-
-                // The modal height follows the content: themes with a large
-                // font scale push a fixed height past three word lines.
-                onImplicitHeightChanged: modal.modalHeight = implicitHeight
-                Component.onCompleted: modal.modalHeight = implicitHeight
-
-                Column {
-                    id: panelColumn
-
-                    x: Theme.spacingXL
-                    y: Theme.spacingL
-                    width: modal.modalWidth - Theme.spacingXL * 2
-                    spacing: Theme.spacingM
-
-                    // Positioner children cannot anchor, so the header lays out
-                    // by hand.
-                    Item {
-                        width: parent.width
-                        height: closeButton.height
-
-                        StyledText {
-                            anchors.left: parent.left
-                            anchors.verticalCenter: parent.verticalCenter
-                            text: "Typer"
-                            font.pixelSize: Theme.fontSizeLarge
-                            font.weight: Font.Bold
-                            color: Theme.primary
-                        }
-
-                        DActionButton {
-                            id: closeButton
-
-                            anchors.right: parent.right
-                            anchors.verticalCenter: parent.verticalCenter
-                            iconName: "close"
-                            iconSize: Theme.iconSizeSmall
-                            iconColor: Theme.surfaceText
-                            onClicked: root.closePanel()
-                        }
-                    }
-
-                    // Selectors and live stats keep their slot in the layout
-                    // (opacity, not visible) so the first keystroke does not
-                    // resize the popout.
-                    Row {
-                        opacity: root.sessionState === "ready" ? 1 : 0
-                        enabled: opacity > 0
-                        spacing: Theme.spacingS
-
-                        DButtonGroup {
-                            id: languageGroup
-
-                            model: [{
-                                    "text": "English"
-                                }, {
-                                    "text": "Español"
-                                }]
-                            currentIndex: root.languageOptions.indexOf(root.language)
-                            selectedColor: Theme.primary
-                            selectedContentColor: Theme.onPrimary
-                            textSize: Theme.fontSizeSmall
-                            onSelectionChanged: (index, selected) => {
-                                if (!selected)
-                                    return;
-                                root.language = root.languageOptions[index];
-                                root.resetSession();
-                                root.refocusKeys();
-                            }
-                        }
-
-                        DButtonGroup {
-                            id: modeGroup
-
-                            model: [{
-                                    "text": "Time"
-                                }, {
-                                    "text": "Words"
-                                }]
-                            currentIndex: root.mode === "words" ? 1 : 0
-                            selectedColor: Theme.primary
-                            selectedContentColor: Theme.onPrimary
-                            textSize: Theme.fontSizeSmall
-                            onSelectionChanged: (index, selected) => {
-                                if (!selected)
-                                    return;
-                                root.mode = index === 1 ? "words" : "time";
-                                root.lengthIndex = 1;
-                                root.resetSession();
-                                root.refocusKeys();
-                            }
-                        }
-
-                        DButtonGroup {
-                            id: lengthGroup
-
-                            model: (root.mode === "words" ? root.wordOptions : root.timeOptions).map(v => ({
-                                    "text": root.mode === "words" ? String(v) : v + "s"
-                                }))
-                            currentIndex: root.lengthIndex
-                            selectedColor: Theme.primary
-                            selectedContentColor: Theme.onPrimary
-                            textSize: Theme.fontSizeSmall
-                            onSelectionChanged: (index, selected) => {
-                                if (!selected)
-                                    return;
-                                root.lengthIndex = index;
-                                root.resetSession();
-                                root.refocusKeys();
-                            }
-                        }
-                    }
-
-                    // Live stats while typing: time left (or word count), WPM,
-                    // accuracy.
-                    Row {
-                        opacity: root.sessionState === "typing" ? 1 : 0
-                        enabled: opacity > 0
-                        spacing: Theme.spacingL
-
-                        StyledText {
-                            text: root.mode === "time" ? Math.ceil(Math.max(0, root.length * 1000 - root.elapsedMs) / 1000) + "s" : root.wordIndex + "/" + root.length
-                            font.pixelSize: Theme.fontSizeXLarge
-                            font.weight: Font.Bold
-                            color: Theme.primary
-                        }
-
-                        StyledText {
-                            text: root.liveWpm() + " wpm"
-                            font.pixelSize: Theme.fontSizeMedium
-                            color: Theme.onSurfaceVariant
-                            anchors.verticalCenter: parent.verticalCenter
-                        }
-
-                        StyledText {
-                            text: root.liveAccuracy() + "%"
-                            font.pixelSize: Theme.fontSizeMedium
-                            color: Theme.onSurfaceVariant
-                            anchors.verticalCenter: parent.verticalCenter
-                        }
-                    }
-
-                    // Word window: a clipped container showing three lines of a
-                    // Flow that wraps on real font metrics.
-                    Item {
-                        width: parent.width
-                        height: root.flowLineHeight * 3 - Theme.spacingM
-                        clip: true
-                        visible: root.sessionState !== "done"
-
-                        Flow {
-                            id: wordFlow
-
-                            width: parent.width
-                            spacing: Theme.spacingM
-
-                            NumberAnimation {
-                                id: scrollAnim
-
-                                target: wordFlow
-                                property: "y"
-                                to: 0
-                                duration: Theme.mediumDuration
-                                easing.type: Easing.OutCubic
-                            }
-
-                            Repeater {
-                                model: root.windowWords
-
-                                delegate: Item {
-                                    id: wordItem
-
-                                    required property int index
-                                    required property var modelData
-
-                                    readonly property int queueIndex: root.windowStart + index
-                                    readonly property bool isCurrent: queueIndex === root.wordIndex
-                                    readonly property bool isDone: queueIndex < root.wordIndex
-                                    // scrollToCurrent() skips non-word children.
-                                    readonly property bool queueIndexIsWord: true
-
-                                    width: wordRow.implicitWidth
-                                    height: root.lineHeight
-
-                                    onIsCurrentChanged: {
-                                        if (isCurrent)
-                                            root.currentWordItem = wordItem;
-                                    }
-                                    Component.onCompleted: {
-                                        if (isCurrent)
-                                            root.currentWordItem = wordItem;
-                                    }
-
-                                    Row {
-                                        id: wordRow
-
-                                        anchors.verticalCenter: parent.verticalCenter
-                                        spacing: 0
-
-                                        Repeater {
-                                            model: wordItem.isCurrent ? root.currentWordModel(wordItem.modelData) : [{
-                                                    single: wordItem.modelData,
-                                                    state: wordItem.isDone ? "done" : "untyped"
-                                                }]
-
-                                            delegate: Item {
-                                                id: charItem
-
-                                                required property int index
-                                                required property var modelData
-
-                                                readonly property bool isCaret: modelData.caret === true
-                                                readonly property bool isSingle: modelData.single !== undefined
-                                                width: isCaret ? caretRect.width : (isSingle ? singleText.implicitWidth : charText.implicitWidth)
-                                                height: root.lineHeight
-
-                                                StyledText {
-                                                    id: singleText
-
-                                                    visible: parent.isSingle
-                                                    text: parent.isSingle ? parent.modelData.single : ""
-                                                    font.family: Theme.monoFontFamily
-                                                    font.pixelSize: root.wordFontSize
-                                                    color: Theme.onSurfaceVariant
-                                                    anchors.verticalCenter: parent.verticalCenter
-                                                }
-
-                                                StyledText {
-                                                    id: charText
-
-                                                    visible: !parent.isCaret && !parent.isSingle
-                                                    text: visible ? parent.modelData.ch : ""
-                                                    font.family: Theme.monoFontFamily
-                                                    font.pixelSize: root.wordFontSize
-                                                    color: parent.modelData.state === "correct" ? Theme.primary : parent.modelData.state === "wrong" ? Theme.error : Theme.onSurfaceVariant
-                                                    anchors.verticalCenter: parent.verticalCenter
-                                                }
-
-                                                Rectangle {
-                                                    id: caretRect
-
-                                                    visible: parent.isCaret && root.caretVisible
-                                                    width: 2
-                                                    radius: 1
-                                                    height: root.wordFontSize + Theme.spacingXS
-                                                    color: Theme.primary
-                                                    anchors.verticalCenter: parent.verticalCenter
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // Results screen.
-                    Column {
-                        visible: root.sessionState === "done"
-                        spacing: Theme.spacingM
-                        width: parent.width
-
-                        StyledText {
-                            width: parent.width
-                            horizontalAlignment: Text.AlignHCenter
-                            text: root.lastWpm + " wpm"
-                            font.pixelSize: Theme.fontSizeDisplay
-                            font.weight: Font.Bold
-                            color: Theme.primary
-                        }
-
-                        Item {
-                            width: parent.width
-                            height: resultRow.implicitHeight
-
-                            Row {
-                                id: resultRow
-
-                                anchors.horizontalCenter: parent.horizontalCenter
-                                spacing: Theme.spacingXL
-
-                                StyledText {
-                                    text: "accuracy " + root.lastAcc + "%"
-                                    font.pixelSize: Theme.fontSizeMedium
-                                    color: Theme.onSurfaceVariant
-                                }
-
-                                StyledText {
-                                    text: Math.round(root.elapsedMs / 1000) + "s"
-                                    font.pixelSize: Theme.fontSizeMedium
-                                    color: Theme.onSurfaceVariant
-                                }
-
-                                StyledText {
-                                    text: "best today " + root.displayedBest + " wpm"
-                                    font.pixelSize: Theme.fontSizeMedium
-                                    color: Theme.onSurfaceVariant
-                                }
-                            }
-                        }
-
-                        Item {
-                            width: parent.width
-                            height: restartButton.height
-
-                            DButton {
-                                id: restartButton
-
-                                anchors.horizontalCenter: parent.horizontalCenter
-                                text: "Restart (Enter)"
-                                iconName: "restart_alt"
-                                onClicked: {
-                                    root.resetSession();
-                                    root.refocusKeys();
-                                }
-                            }
-                        }
-                    }
-
-                    StyledText {
-                        opacity: root.sessionState === "ready" ? 1 : 0
-                        width: parent.width
-                        horizontalAlignment: Text.AlignHCenter
-                        text: "Start typing to begin - space submits the word, Esc closes"
-                        font.pixelSize: Theme.fontSizeSmall
-                        color: Theme.onSurfaceVariant
-                    }
-                }
+            TyperPanel {
+                daemon: root
+                modal: modal
             }
         }
     }
 
-    // ------------------------------------------------------------------
+        // ------------------------------------------------------------------
     // Key dispatch
     // ------------------------------------------------------------------
 

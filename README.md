@@ -101,6 +101,17 @@ Session results are stored through the plugin state API
 per day, per language, best WPM and test count; days older than 60 are pruned.
 Only the plugin's own settings and state are touched.
 
+## Development
+
+The typing logic (scoring, per-character state, word queue, daily stats) lives
+in `TyperEngine.js`; `TyperDaemon.qml` owns the session, the modal and the IPC,
+`TyperPanel.qml` draws the panel and `TyperBarWidget.qml` is the bar pill.
+Run the core tests with node:
+
+```sh
+node tests/engine.test.js
+```
+
 ## Licence
 
 MIT — see [LICENSE](./LICENSE).
