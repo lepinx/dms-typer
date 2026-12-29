@@ -8,6 +8,8 @@ pill shows today's best WPM.
 
 ![Typer panel](./screenshot.png)
 
+![Typer session](./demo.gif)
+
 Port of the [Noctalia Typer plugin](https://noctalia.dev/plugins/community/typer).
 
 ## Features
