@@ -7,8 +7,8 @@ import qs.DCommon.Widgets
 import qs.Modules.Plugins
 
 // Widget surface: bar pill with today's best WPM. Clicking toggles the
-// daemon's panel, anchored to the pill. Degrades to icon-only (muted) while
-// the daemon is not loaded or there is no result today.
+// daemon's panel, centred like the keybind open. Degrades to icon-only (muted)
+// while the daemon is not loaded or there is no result today.
 PluginComponent {
     id: root
 
@@ -55,23 +55,9 @@ PluginComponent {
         persistedBest = best;
     }
 
-    // Bitwarden idiom: map the pill's bar position and hand it to the daemon
-    // so the popout anchors to the pill and closes with the bar widget.
-    function prepareAnchor() {
-        if (!daemon)
-            return;
-        const pos = mapToItem(null, 0, 0);
-        const screen = parentScreen || Quickshell.screens[0];
-        const edge = axis?.edge === "left" ? 2 : axis?.edge === "right" ? 3 : axis?.edge === "bottom" ? 1 : 0;
-        const trigger = SettingsData.getPopupTriggerPosition(pos, screen, barThickness, width, barSpacing, edge, barConfig);
-        daemon.setAnchor(root, trigger.x, trigger.y, trigger.width, section, screen, edge, barThickness, barSpacing, barConfig);
-    }
-
     pillClickAction: () => {
-        if (!daemon)
-            return;
-        prepareAnchor();
-        daemon.toggleAnchored();
+        if (daemon)
+            daemon.togglePanel();
     }
 
     horizontalBarPill: Component {

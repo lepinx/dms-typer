@@ -6,15 +6,22 @@ import qs.Services
 import qs.DCommon.Widgets
 import qs.Widgets
 import qs.Modules.Plugins
+import qs.Modals.Common
 import "TyperWords.js" as WordLists
 
-// Daemon surface: owns the typing panel (a DPopout), the `typer` IPC target
+// Daemon surface: owns the typing panel (a DModal), the `typer` IPC target
 // and the per-day stats. The bar widget reads today's best through the
 // plugin global var "todayBest" and falls back to the persisted stats.
 PluginComponent {
     id: root
 
     property var popoutService: null
+
+    // Keystrokes land on the modal's own focus scope; Escape reaches this
+    // handler before the modal host's default close, so the panel owns it.
+    readonly property alias modalFocusScope: modal.modalFocusScope
+
+    modalFocusScope.Keys.onPressed: event => root.handleKey(event)
 
     // Session defaults come from the plugin settings; the panel selectors
     // override them per session.
@@ -151,7 +158,7 @@ PluginComponent {
     }
 
     function resetSession() {
-        popup.contentLoader?.item?.resetScroll?.();
+        modal.contentLoader?.item?.resetScroll?.();
         sessionState = "ready";
         typed = "";
         wordIndex = 0;
@@ -279,34 +286,19 @@ PluginComponent {
     // When the just-advanced word sits below the first visible line, the
     // panel content moves the window to its line (see scrollToCurrent).
     function updateWindowScroll() {
-        popup.contentLoader?.item?.scrollToCurrent?.();
+        modal.contentLoader?.item?.scrollToCurrent?.();
     }
 
     // ------------------------------------------------------------------
     // Panel open/close
     // ------------------------------------------------------------------
 
-    // IPC path: centred on the focused screen.
-    function openCentered() {
-        const screen = CompositorService.getFocusedScreen() || Quickshell.screens[0] || null;
-        if (!screen)
-            return;
-        // DPopout is bar-anchored: a Top context puts the surface below the
-        // trigger, which leaves the panel hanging low. The Left context takes
-        // the host's default branch (DPopoutHost alignedXFor/alignedYFor: x at
-        // triggerX, y at triggerY - height / 2), so with the trigger at the
-        // screen's vertical centre the panel lands centred in both axes.
-        popup.setTriggerPosition((screen.width - popup.popupWidth) / 2, screen.height / 2, 0, "center", screen, 2);
+    // The modal places itself centred on the focused screen
+    // (DModal positioning: "center"), whether it opens from the keybind or
+    // from the bar pill.
+    function openPanel() {
         prepareSession();
-        popup.open();
-    }
-
-    // Bar path: the widget already called setAnchor() with the pill position.
-    function openAnchored() {
-        if (!popup.screen)
-            return;
-        prepareSession();
-        popup.open();
+        modal.open();
     }
 
     function prepareSession() {
@@ -316,28 +308,18 @@ PluginComponent {
     }
 
     function closePanel() {
-        popup.close();
+        modal.close();
         // An abandoned session must not fire finish() while closed.
         clockTimer.stop();
         caretTimer.stop();
     }
 
-    function toggleAnchored() {
-        popup.shouldBeVisible ? popup.close() : openAnchored();
-    }
-
-    function toggleCentered() {
-        popup.shouldBeVisible ? popup.close() : openCentered();
-    }
-
-    // The pill hands over its mapped bar position (bitwarden idiom) so the
-    // popout can anchor to it and close with the bar widget.
-    function setAnchor(item, x, y, width, section, screen, position, thickness, spacing, config) {
-        popup.setTriggerPosition(x, y, width, section, screen, position, thickness, spacing, config, item);
+    function togglePanel() {
+        modal.shouldBeVisible ? modal.close() : openPanel();
     }
 
     function refocusKeys() {
-        popup.contentLoader?.item?.refocusKeys?.();
+        modal.modalFocusScope.forceActiveFocus();
     }
 
     Timer {
@@ -362,30 +344,21 @@ PluginComponent {
         onTriggered: root.caretVisible = !root.caretVisible
     }
 
-    DPopout {
-        id: popup
+    DModal {
+        id: modal
 
-        layerNamespace: "dms:typer"
-        screen: null
-        popupWidth: 620
-        popupHeight: 340
-        contentHandlesKeys: true
+        layerNamespace: "dms:plugins:typer"
+        positioning: "center"
+        modalWidth: 620
+        modalHeight: 340
+        enableShadow: true
+        closeOnEscapeKey: true
+        closeOnBackgroundClick: true
         onBackgroundClicked: root.closePanel()
         onOpened: root.refocusKeys()
         content: Component {
             Item {
                 id: panelContent
-
-                // The DPopout host calls this after open (DPopout.focusInitial),
-                // and contentHandlesKeys disables the host's own focus helper,
-                // so this sink owns every keystroke while the panel is open.
-                function refocusKeys() {
-                    keySink.forceActiveFocus();
-                }
-
-                function focusInitial() {
-                    refocusKeys();
-                }
 
                 function resetScroll() {
                     scrollAnim.stop();
@@ -419,28 +392,21 @@ PluginComponent {
                     scrollAnim.restart();
                 }
 
-                width: popup.popupWidth
+                width: modal.modalWidth
                 implicitHeight: panelColumn.implicitHeight + Theme.spacingL * 2
                 height: implicitHeight
 
-                // The surface height follows the content: themes with a large
+                // The modal height follows the content: themes with a large
                 // font scale push a fixed height past three word lines.
-                onImplicitHeightChanged: popup.popupHeight = implicitHeight
-                Component.onCompleted: popup.popupHeight = implicitHeight
-
-                Item {
-                    id: keySink
-
-                    focus: true
-                    Keys.onPressed: event => root.handleKey(event)
-                }
+                onImplicitHeightChanged: modal.modalHeight = implicitHeight
+                Component.onCompleted: modal.modalHeight = implicitHeight
 
                 Column {
                     id: panelColumn
 
                     x: Theme.spacingXL
                     y: Theme.spacingL
-                    width: popup.popupWidth - Theme.spacingXL * 2
+                    width: modal.modalWidth - Theme.spacingXL * 2
                     spacing: Theme.spacingM
 
                     // Positioner children cannot anchor, so the header lays out
@@ -807,11 +773,11 @@ PluginComponent {
         target: "typer"
 
         function toggle(): void {
-            root.toggleCentered();
+            root.togglePanel();
         }
 
         function open(): void {
-            root.openCentered();
+            root.openPanel();
         }
 
         function close(): void {
