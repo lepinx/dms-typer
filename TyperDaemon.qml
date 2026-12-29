@@ -92,11 +92,14 @@ PluginComponent {
         todayBestVar.set(displayedBest);
     }
 
-    function todayKey() {
-        const d = new Date();
+    function dateKey(d) {
         const month = String(d.getMonth() + 1).padStart(2, "0");
         const day = String(d.getDate()).padStart(2, "0");
         return d.getFullYear() + "-" + month + "-" + day;
+    }
+
+    function todayKey() {
+        return dateKey(new Date());
     }
 
     function bestToday() {
@@ -125,6 +128,12 @@ PluginComponent {
         if (wpm > (day.best[language] || 0))
             day.best[language] = wpm;
         stats.last[language] = wpm;
+        // Keep the last 60 days: the state file would otherwise grow forever
+        // one day per entry.
+        const cutoff = dateKey(new Date(Date.now() - 60 * 86400000));
+        for (const dayKey of Object.keys(stats.days))
+            if (dayKey < cutoff)
+                delete stats.days[dayKey];
         pluginService.savePluginState(pluginId, "stats", stats);
         displayedBest = bestToday();
         todayBestVar.set(displayedBest);

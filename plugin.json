@@ -4,6 +4,7 @@
     "description": "Monkeytype-style typing test in a floating panel: random words (English/Spanish), time and words modes, live WPM and accuracy, per-day best.",
     "version": "1.0.0",
     "author": "lepinx",
+    "license": "MIT",
     "type": "composite",
     "capabilities": ["daemon", "dankbar-widget", "ipc"],
     "icon": "keyboard",

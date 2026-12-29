@@ -14,7 +14,8 @@ Port of the [Noctalia Typer plugin](https://noctalia.dev/plugins/community/typer
 
 ## Features
 
-- **Languages**: English and Spanish wordlists (189 and 212 common words).
+- **Languages**: English and Spanish wordlists (1000 most frequent words each,
+  [FrequencyWords](https://github.com/hermitdave/FrequencyWords) MIT).
 - **Modes**: against the clock (15 / 30 / 60 s) or a fixed word count (15 / 25 /
   50 words).
 - **Monkeytype rules**: the first keystroke starts the clock, space submits the
@@ -97,8 +98,8 @@ Add the bar pill from Settings → Bar → Add widget → Typer.
 
 Session results are stored through the plugin state API
 (`~/.local/state/dms/plugins/typer_state.json`) with the Noctalia shape:
-per day, per language, best WPM and test count. Only the plugin's own settings
-and state are touched.
+per day, per language, best WPM and test count; days older than 60 are pruned.
+Only the plugin's own settings and state are touched.
 
 ## Licence
 
