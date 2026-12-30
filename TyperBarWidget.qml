@@ -14,22 +14,6 @@ PluginComponent {
 
     readonly property var daemon: PluginService?.pluginDaemonInstances[pluginId] || null
 
-    // Global var published by the daemon on every finished session; 0 until
-    // then. Falls back to the persisted stats for restarts.
-    property int persistedBest: 0
-    readonly property int best: Math.max((bestVar.value || 0), persistedBest)
-
-    Component.onCompleted: loadPersistedBest()
-    onPluginServiceChanged: loadPersistedBest()
-
-    Connections {
-        target: pluginService
-        function onPluginDataChanged(changedId) {
-            if (changedId === pluginId)
-                root.loadPersistedBest();
-        }
-    }
-
     PluginGlobalVar {
         id: bestVar
 
@@ -37,23 +21,9 @@ PluginComponent {
         defaultValue: 0
     }
 
-    function loadPersistedBest() {
-        const stats = pluginService?.loadPluginState?.(pluginId, "stats", null);
-        let best = 0;
-        const day = stats?.days;
-        if (day) {
-            const d = new Date();
-            const key = d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
-            const entry = day[key];
-            if (entry && entry.best) {
-                for (const lang in entry.best) {
-                    if (typeof entry.best[lang] === "number" && entry.best[lang] > best)
-                        best = entry.best[lang];
-                }
-            }
-        }
-        persistedBest = best;
-    }
+    // Published by the daemon: the stored value on load, every finished
+    // session, and 0 again when the day rolls over.
+    readonly property int best: bestVar.value || 0
 
     pillClickAction: () => {
         if (daemon)

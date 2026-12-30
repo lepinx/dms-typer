@@ -12,7 +12,7 @@ import "TyperEngine.js" as Engine
 
 // Daemon surface: owns the typing panel (a DModal), the `typer` IPC target
 // and the per-day stats. The bar widget reads today's best through the
-// plugin global var "todayBest" and falls back to the persisted stats.
+// plugin global var "todayBest", which this surface keeps current.
 PluginComponent {
     id: root
 
@@ -20,7 +20,13 @@ PluginComponent {
 
     // Keystrokes land on the modal's own focus scope; Escape reaches this
     // handler before the modal host's default close, so the panel owns it.
-    readonly property alias modalFocusScope: modal.modalFocusScope
+    readonly property alias modalFocusScope: typerModal.modalFocusScope
+
+    // Panel size in units of the word font size, so it tracks the font scale:
+    // 620x340 at fontScale 1. modalHeight is only the pre-layout default; the
+    // panel binds it to its content.
+    readonly property real panelWidth: Math.round(Theme.fontSizeXLarge * 31)
+    readonly property real panelHeight: Math.round(Theme.fontSizeXLarge * 17)
 
     modalFocusScope.Keys.onPressed: event => root.handleKey(event)
 
@@ -70,6 +76,15 @@ PluginComponent {
         defaultValue: 0
     }
 
+    // The bar pill shows today's best, so it has to drop to 0 at midnight
+    // without waiting for the next finished session.
+    SystemClock {
+        id: dayClock
+
+        precision: SystemClock.Hours
+        onDateChanged: root.refreshTodayBest()
+    }
+
     // ------------------------------------------------------------------
     // Stats persistence (Noctalia shape: per-day, per-language best WPM)
     // ------------------------------------------------------------------
@@ -83,6 +98,10 @@ PluginComponent {
             if (!stats.last)
                 stats.last = {};
         }
+        refreshTodayBest();
+    }
+
+    function refreshTodayBest() {
         displayedBest = Engine.bestToday(stats, Engine.todayKey());
         todayBestVar.set(displayedBest);
     }
@@ -126,7 +145,7 @@ PluginComponent {
     }
 
     function resetSession() {
-        modal.contentLoader?.item?.resetScroll?.();
+        typerModal.contentLoader?.item?.resetScroll?.();
         sessionState = "ready";
         typed = "";
         wordIndex = 0;
@@ -214,7 +233,7 @@ PluginComponent {
     // When the just-advanced word sits below the first visible line, the
     // panel content moves the window to its line (see scrollToCurrent).
     function updateWindowScroll() {
-        modal.contentLoader?.item?.scrollToCurrent?.();
+        typerModal.contentLoader?.item?.scrollToCurrent?.();
     }
 
     // ------------------------------------------------------------------
@@ -226,7 +245,7 @@ PluginComponent {
     // from the bar pill.
     function openPanel() {
         prepareSession();
-        modal.open();
+        typerModal.open();
     }
 
     function prepareSession() {
@@ -236,18 +255,18 @@ PluginComponent {
     }
 
     function closePanel() {
-        modal.close();
+        typerModal.close();
         // An abandoned session must not fire finish() while closed.
         clockTimer.stop();
         caretTimer.stop();
     }
 
     function togglePanel() {
-        modal.shouldBeVisible ? modal.close() : openPanel();
+        typerModal.shouldBeVisible ? closePanel() : openPanel();
     }
 
     function refocusKeys() {
-        modal.modalFocusScope.forceActiveFocus();
+        typerModal.modalFocusScope.forceActiveFocus();
     }
 
     Timer {
@@ -273,12 +292,12 @@ PluginComponent {
     }
 
     DModal {
-        id: modal
+        id: typerModal
 
         layerNamespace: "dms:plugins:typer"
         positioning: "center"
-        modalWidth: 620
-        modalHeight: 340
+        modalWidth: root.panelWidth
+        modalHeight: root.panelHeight
         enableShadow: true
         closeOnEscapeKey: true
         closeOnBackgroundClick: true
@@ -287,7 +306,7 @@ PluginComponent {
         content: Component {
             TyperPanel {
                 daemon: root
-                modal: modal
+                modal: typerModal
             }
         }
     }

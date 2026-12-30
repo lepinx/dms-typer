@@ -20,8 +20,9 @@ Item {
     property Item currentWordItem: null
 
     // `modal` arrives after creation, so the first evaluation falls back to
-    // the modal's default width.
-    width: modal ? modal.modalWidth : 620
+    // the daemon's copy of the same size.
+    readonly property real panelWidth: modal ? modal.modalWidth : (daemon ? daemon.panelWidth : 0)
+    width: panelWidth
     height: implicitHeight
     implicitHeight: panelColumn.implicitHeight + Theme.spacingL * 2
 
@@ -74,7 +75,7 @@ Item {
 
         x: Theme.spacingXL
         y: Theme.spacingL
-        width: (modal ? modal.modalWidth : 620) - Theme.spacingXL * 2
+        width: panelWidth - Theme.spacingXL * 2
         spacing: Theme.spacingM
 
         // Positioner children cannot anchor, so the header lays out
@@ -304,8 +305,10 @@ Item {
                                         id: caretRect
 
                                         visible: parent.isCaret && daemon.caretVisible
-                                        width: 2
-                                        radius: 1
+                                        // Capsule stroke that tracks the word font, never
+                                        // thinner than the focus outline.
+                                        width: Math.max(Theme.outlineWidthFocused, Math.round(root.wordFontSize / 10))
+                                        radius: width / 2
                                         height: root.wordFontSize + Theme.spacingXS
                                         color: Theme.primary
                                         anchors.verticalCenter: parent.verticalCenter
