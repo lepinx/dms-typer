@@ -179,7 +179,7 @@ PluginComponent {
     }
 
     function finish() {
-        if (sessionState !== "typing")
+        if (sessionState !== "typing" || !typerModal.shouldBeVisible)
             return;
         clockTimer.stop();
         caretTimer.stop();
@@ -302,6 +302,15 @@ PluginComponent {
         closeOnEscapeKey: true
         closeOnBackgroundClick: true
         onBackgroundClicked: root.closePanel()
+        // DMS also closes modals itself, e.g. ModalManager when another modal
+        // or a popout opens; that path skips closePanel(), so an abandoned
+        // session must not keep its timers running or reach finish().
+        onShouldBeVisibleChanged: {
+            if (shouldBeVisible)
+                return;
+            clockTimer.stop();
+            caretTimer.stop();
+        }
         onOpened: root.refocusKeys()
         content: Component {
             TyperPanel {
